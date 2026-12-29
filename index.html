@@ -1,0 +1,71 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Thin Ice</title></head><body><style>html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font:600 18px/1.4 ui-rounded,"SF Pro Rounded",system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}canvas{display:block}
+#hud{position:fixed;inset:16px 20px auto;display:flex;justify-content:space-between;font-size:30px;font-weight:800;text-shadow:0 2px 8px #0008;pointer-events:none;font-variant-numeric:tabular-nums}#hud span+span{font-size:18px;opacity:.85}
+#msg{position:fixed;inset:0;display:grid;place-content:center;text-align:center;gap:10px;padding:20px;background:#0006;cursor:pointer}#msg[hidden]{display:none}#msg h1{font-size:clamp(38px,8vw,76px);line-height:1;margin:0;letter-spacing:-.02em}#msg p{margin:0 auto;max-width:30em}#msg b{justify-self:center;margin-top:12px;background:#fff;color:#111;padding:12px 26px;border-radius:99px}</style>
+<div id="hud"><span id="score"></span><span id="side"></span></div><div id="msg"></div>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js"}}</script>
+<script>
+window.Kit = (THREE, o) => {
+  const $ = (i) => document.getElementById(i), keys = {}, ptr = { x: 0, y: 0, down: false };
+  const r = new THREE.WebGLRenderer({ antialias: true }); r.setPixelRatio(Math.min(devicePixelRatio, 2)); r.shadowMap.enabled = !!o.shadows; r.shadowMap.type = THREE.PCFShadowMap; document.body.prepend(r.domElement);
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(o.fov || 55, 1, 0.1, 600);
+  const size = () => { r.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.fov = (o.fov || 55) * (cam.aspect < 1 ? 1.35 : 1); cam.updateProjectionMatrix(); }; addEventListener('resize', size); size();
+  let ac, on = false, over = 0, score = 0, best = +(localStorage.getItem('best') || 0);
+  const k = { scene, cam, r, keys, ptr, get on() { return on; },
+    beep(f, d = 0.12, type = 'triangle', v = 0.12, to = f) { if (!ac) return; const g = ac.createGain(), s = ac.createOscillator(), t = ac.currentTime; s.type = type; s.frequency.setValueAtTime(f, t); s.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + d); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0001, t + d); s.connect(g).connect(ac.destination); s.start(); s.stop(t + d); },
+    score(n) { score = n; $('score').textContent = n.toLocaleString('en-US'); }, side(t) { $('side').textContent = t; },
+    end(why) { if (!on) return; on = false; over = performance.now(); if (score > best) { best = score; localStorage.setItem('best', best); } window.trawl?.submitScore(score); k.beep(220, 0.5, 'sawtooth', 0.1, 60); setTimeout(() => card(why, `${score.toLocaleString('en-US')} points. Best ${best.toLocaleString('en-US')}.`, 'Go again'), 500); } };
+  const card = (h, p, b) => { const m = $('msg'); m.replaceChildren(...[['h1', h], ['p', p], ['b', b]].map(([t, x]) => Object.assign(document.createElement(t), { textContent: x }))); m.hidden = false; };
+  const start = () => { if (on || performance.now() - over < 700) return false; ac ||= new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); $('msg').hidden = true; k.score(0); k.side(''); on = true; o.start(k); k.beep(330, 0.18, 'triangle', 0.1, 660); return true; };
+  addEventListener('keydown', (e) => { if (e.repeat) return; keys[e.code] = true; if (!on) { if (/Space|Enter|Arrow|Key[WASD]/.test(e.code)) start(); } else o.press?.(k, e.code); });
+  addEventListener('keyup', (e) => { keys[e.code] = false; }); addEventListener('blur', () => { for (const c in keys) keys[c] = false; ptr.down = false; });
+  const mv = (e) => { ptr.x = e.clientX / innerWidth * 2 - 1; ptr.y = 1 - e.clientY / innerHeight * 2; };
+  addEventListener('pointermove', mv); addEventListener('pointerdown', (e) => { mv(e); ptr.down = true; ptr.touch = e.pointerType !== 'mouse'; if (!on) start(); else o.press?.(k, 'Tap'); }); addEventListener('pointerup', () => { ptr.down = false; });
+  k.left = () => keys.ArrowLeft || keys.KeyA; k.right = () => keys.ArrowRight || keys.KeyD; k.up = () => keys.ArrowUp || keys.KeyW; k.down = () => keys.ArrowDown || keys.KeyS;
+  card(o.title, o.how, 'Play'); k.score(0); let last = performance.now();
+  k.run = () => r.setAnimationLoop((t) => { const dt = Math.min(0.04, Math.max(0, (t - last) / 1000)); last = t; o.frame(k, dt, t / 1000); r.render(scene, cam); });
+  return k;
+};
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+const S = 1.12, RAD = 6, LAYERS = 3, DROP = 7, W = Math.sqrt(3) * S, tiles = new Map();
+let p = new THREE.Vector3(), v = new THREE.Vector3(), layer = 0, time = 0, bonus = 0, face = 0, air = 0, fish = [], wait = 0, camP = new THREE.Vector3(0, 15, 15), look = new THREE.Vector3();
+const k = Kit(THREE, { title: 'Thin Ice', how: 'Slide with the arrow keys or your finger. Tiles fall once you touch them. Last as long as you can.', fov: 42, shadows: true, start: reset, frame });
+const { scene, cam } = k; scene.background = new THREE.Color(0x9fd8e8); scene.fog = new THREE.Fog(0x9fd8e8, 30, 75);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x4a90b0, 1.25)); const sun = new THREE.DirectionalLight(0xffe9c0, 1.9); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, far: 80 }); sun.shadow.bias = -.0006; scene.add(sun, sun.target);
+const M = (c, o) => new THREE.MeshStandardMaterial({ color: c, roughness: .6, ...o }), hex = new THREE.CylinderGeometry(S * .95, S * .84, .62, 6), ice = [[0xf3fbff, 0xcfeaf5], [0xb9e4f2, 0xa5d9ec], [0x86c5e4, 0x74b8dc]].map((a) => a.map((c) => M(c, { flatShading: true, roughness: .35 }))), crack = M(0xff9d6c, { flatShading: true });
+const sea = new THREE.Mesh(new THREE.CircleGeometry(90, 48), M(0x1f7fa3, { roughness: .25 })); sea.rotation.x = -Math.PI / 2; sea.position.y = -LAYERS * DROP + 1; sea.receiveShadow = true; scene.add(sea);
+for (let i = 0; i < 14; i++) { const b = new THREE.Mesh(new THREE.ConeGeometry(4 + i % 4 * 1.6, 9 + i % 5 * 4, 5), ice[i % 2][0]), a = i * .449 * 1.9; b.position.set(Math.cos(a) * (32 + i % 3 * 8), -LAYERS * DROP + 4, Math.sin(a) * (32 + i % 3 * 8)); b.rotation.y = i; scene.add(b); }
+const peng = new THREE.Group(), body = new THREE.Group(), black = M(0x1b2838), sph = (r, m, x, y, z, a = 1, b = 1, c = 1) => { const s = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 14), m); s.position.set(x, y, z); s.scale.set(a, b, c); s.castShadow = true; return s; };
+const wl = sph(.2, black, -.52, .72, 0, .35, 1.7, .8), wr = sph(.2, black, .52, .72, 0, .35, 1.7, .8); body.add(sph(.55, black, 0, .7, 0, .95, 1.2, .9), sph(.47, M(0xffffff), 0, .64, .16, .86, 1.1, .8), sph(.4, black, 0, 1.45, 0), sph(.2, M(0xffffff), -.14, 1.47, .26, .9, 1, .7), sph(.2, M(0xffffff), .14, 1.47, .26, .9, 1, .7), sph(.06, black, -.13, 1.5, .4), sph(.06, black, .13, 1.5, .4), wl, wr, sph(.2, M(0xff9a2e), -.22, .08, .15, 1, .4, 1.5), sph(.2, M(0xff9a2e), .22, .08, .15, 1, .4, 1.5));
+const beak = new THREE.Mesh(new THREE.ConeGeometry(.12, .34, 8), M(0xff9a2e)); beak.rotation.x = Math.PI / 2; beak.position.set(0, 1.36, .5); const scarf = new THREE.Mesh(new THREE.TorusGeometry(.34, .1, 8, 20), M(0xe23d3d)); scarf.rotation.x = Math.PI / 2; scarf.position.y = 1.13; body.add(beak, scarf); peng.add(body); scene.add(peng);
+// The sheet you fell from comes down too, so it never hides the one you're on.
+const clear = () => { for (const a of tiles.values()) if (a.l < layer && !a.t) a.t = 1 + Math.random() * .4; };
+const pos = (q, r) => [W * (q + r / 2), 1.5 * S * r], key = (l, q, r) => l + ',' + q + ',' + r;
+function at(l, x, z) { const r = z / (1.5 * S), q = x / W - r / 2; let a = Math.round(q), b = Math.round(r), c = Math.round(-q - r); const da = Math.abs(a - q), db = Math.abs(b - r), dc = Math.abs(c + q + r); if (da > db && da > dc) a = -b - c; else if (db > dc) b = -a - c; return tiles.get(key(l, a, b)); }
+function reset() {
+  for (const t of tiles.values()) scene.remove(t.m); tiles.clear(); fish.forEach((f) => scene.remove(f)); fish = [];
+  for (let l = 0; l < LAYERS; l++) for (let q = -RAD; q <= RAD; q++) for (let r = -RAD; r <= RAD; r++) { if (Math.abs(q + r) > RAD) continue; const m = new THREE.Mesh(hex, ice[l][(q - r + 30) % 3 ? 0 : 1]), [x, z] = pos(q, r); m.position.set(x, -l * DROP - .31, z); m.castShadow = m.receiveShadow = true; scene.add(m); tiles.set(key(l, q, r), { m, t: 0, l }); }
+  p.set(0, 3, 0); v.set(0, 0, 0); layer = 0; time = bonus = wait = air = 0; camP.set(0, 15, 15);
+}
+function addFish() { const live = [...tiles.values()].filter((t) => t.l === layer && !t.t); if (!live.length) return; const t = live[Math.floor(Math.random() * live.length)], g = new THREE.Group(), m = M(0xff7a3d, { emissive: 0xff5a1a, emissiveIntensity: .35 }), b = new THREE.Mesh(new THREE.SphereGeometry(.34, 14, 10), m), tail = new THREE.Mesh(new THREE.ConeGeometry(.26, .4, 4), m); b.scale.set(1.5, .9, .6); tail.rotation.z = -Math.PI / 2; tail.position.x = -.62; g.add(b, tail); g.position.set(t.m.position.x, -layer * DROP + .9, t.m.position.z); g.userData = { l: layer, tile: t }; scene.add(g); fish.push(g); }
+reset();
+function frame(k, dt, t) {
+  let ix = (k.right() ? 1 : 0) - (k.left() ? 1 : 0), iz = (k.down() ? 1 : 0) - (k.up() ? 1 : 0);
+  if (k.ptr.down) { const a = p.clone().project(cam); ix = (k.ptr.x - a.x) * cam.aspect; iz = -(k.ptr.y - a.y); if (Math.hypot(ix, iz) < .06) ix = iz = 0; }
+  const n = Math.hypot(ix, iz) || 1; if (!k.on) ix = iz = 0;
+  if (k.on || p.y > -LAYERS * DROP - 4) {
+    v.x += (ix / n * 7.2 - v.x) * Math.min(1, dt * 4.2); v.z += (iz / n * 7.2 - v.z) * Math.min(1, dt * 4.2); p.x += v.x * dt; p.z += v.z * dt; v.y -= 26 * dt; const y0 = p.y; p.y += v.y * dt;
+    const fy = -layer * DROP; if (y0 >= fy - .01 && p.y <= fy) { const tile = at(layer, p.x, p.z); if (tile && tile.t < 1) { if (v.y < -8) { k.beep(160, .2, 'square', .1, 60); } p.y = fy; v.y = 0; if (k.on && !tile.t) { tile.t = .001; tile.m.material = crack; k.beep(520 + Math.random() * 160, .05, 'triangle', .05); } } else if (p.y < fy - .8) { layer++; if (layer >= LAYERS) k.end('Splash'); else { clear(); fish = fish.filter((f) => (scene.remove(f), false)); k.beep(500, .4, 'triangle', .1, 200); } } }
+    else if (p.y < fy - .8 && k.on) { layer++; if (layer >= LAYERS) k.end('Splash'); else { clear(); fish = fish.filter((f) => (scene.remove(f), false)); } }
+  }
+  if (k.on) { time += dt; wait -= dt; if (wait < 0 && fish.length < 3) { addFish(); wait = 2.2; } k.score(Math.floor(time * 10) + bonus); k.side(`Sheet ${Math.min(LAYERS, layer + 1)} of ${LAYERS}`); }
+  const hold = Math.max(.32, .75 - time * .005); for (const [id, a] of tiles) if (a.t) { a.t += dt / hold; if (a.t > 1) { a.m.position.y -= (a.t - 1) * hold * 26 * dt; a.m.rotation.x += dt * 1.4; if (a.t > 6) { scene.remove(a.m); tiles.delete(id); } } else a.m.position.y = -a.l * DROP - .31 + Math.sin(t * 60) * .03 * a.t; }
+  fish = fish.filter((f) => { f.rotation.y = t * 2.4; f.position.y = -f.userData.l * DROP + .9 + Math.sin(t * 3) * .12; if (k.on && f.userData.l === layer && Math.hypot(f.position.x - p.x, f.position.z - p.z) < 1.05) { bonus += 50; k.beep(700, .2, 'triangle', .14, 1400); scene.remove(f); return false; } if (f.userData.tile.t > 1) { scene.remove(f); return false; } return true; });
+  if (Math.hypot(v.x, v.z) > .5) { const want = Math.atan2(v.x, v.z); let d = want - face; d = Math.atan2(Math.sin(d), Math.cos(d)); face += d * Math.min(1, dt * 12); }
+  peng.position.copy(p); peng.rotation.y = face; const sp = Math.hypot(v.x, v.z); body.rotation.x = sp * .035; body.rotation.z = Math.sin(t * 13) * .02 * sp; wl.rotation.z = -.35 - Math.abs(v.y) * .1; wr.rotation.z = .35 + Math.abs(v.y) * .1;
+  const ty = Math.max(p.y, -LAYERS * DROP + 2); camP.lerp(new THREE.Vector3(p.x * .55, ty + 14.5, p.z * .55 + 15.5), Math.min(1, dt * 4)); look.lerp(new THREE.Vector3(p.x * .7, ty, p.z * .7), Math.min(1, dt * 6)); cam.position.copy(camP); cam.lookAt(look); sun.position.set(p.x - 9, ty + 24, p.z + 9); sun.target.position.set(p.x * .5, ty, p.z * .5);
+}
+k.run();
+</script></body></html>
